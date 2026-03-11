@@ -1,6 +1,6 @@
-"""Compute tools - Execute code on Databricks clusters."""
+"""Compute tools - Execute code on Databricks clusters and serverless compute."""
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from databricks_tools_core.compute import (
     list_clusters as _list_clusters,
@@ -9,6 +9,7 @@ from databricks_tools_core.compute import (
     get_cluster_status as _get_cluster_status,
     execute_databricks_command as _execute_databricks_command,
     run_python_file_on_databricks as _run_python_file_on_databricks,
+    run_code_on_serverless as _run_code_on_serverless,
     NoRunningClusterError,
 )
 
@@ -250,3 +251,63 @@ def run_python_file_on_databricks(
             "skipped_clusters": e.skipped_clusters,
             "available_clusters": e.available_clusters,
         }
+
+
+@mcp.tool
+def run_code_on_serverless(
+    code: str,
+    language: str = "python",
+    timeout: int = 1800,
+    run_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Execute Python code on serverless compute (no cluster required).
+
+    This is the primary tool for running Python when no interactive cluster is
+    available. Uses the Jobs API (runs/submit) with serverless compute — the code
+    is uploaded as a temporary notebook, executed, and cleaned up automatically.
+
+    Also supports Jupyter notebooks (.ipynb): if the code content is valid .ipynb
+    JSON (i.e. contains a "cells" key), it is automatically uploaded using
+    Databricks' native Jupyter import. The language parameter is ignored for .ipynb.
+    To run a .ipynb file, read its contents and pass the raw JSON string as code.
+
+    Use this tool when:
+    - The user needs to run Python and no cluster is running
+    - Running one-off Python scripts that don't need an interactive session
+    - Running longer-running Python code (up to 30 min default timeout)
+    - Running a Jupyter notebook (.ipynb) on Databricks serverless
+
+    Do NOT use this tool for:
+    - Interactive, iterative Python with state (use execute_databricks_command)
+    - SQL queries that need result rows (use execute_sql — works with serverless
+      SQL warehouses)
+
+    SQL is supported (language="sql") but only for DDL/DML (CREATE TABLE, INSERT,
+    MERGE). SQL SELECT results are NOT captured — use execute_sql() instead.
+
+    Args:
+        code: Code to execute (Python or SQL), or raw .ipynb JSON content (auto-detected).
+        language: Programming language ("python" or "sql"). Default: "python". Ignored for .ipynb.
+        timeout: Maximum wait time in seconds (default: 1800 = 30 minutes).
+        run_name: Optional human-readable name for the run. Auto-generated if omitted.
+
+    Returns:
+        Dictionary with:
+        - success: Whether execution succeeded
+        - output: The output from execution (notebook result or logs)
+        - error: Error message if failed
+        - run_id: Databricks Jobs run ID
+        - run_url: URL to view the run in Databricks UI
+        - duration_seconds: How long the execution took
+        - state: Final state (SUCCESS, FAILED, TIMEDOUT, etc.)
+        - message: Human-readable summary
+    """
+    result = _run_code_on_serverless(
+        code=code,
+        language=language,
+        timeout=timeout,
+        run_name=run_name if run_name else None,
+        cleanup=True,
+    )
+    return result.to_dict()
